@@ -1,0 +1,26 @@
+NeoText — Third-Party Attribution & Trademark Notice
+====================================================
+
+Application Icon (`assets/icon.png` and generated `AppIcon.icns`)
+-----------------------------------------------------------------
+
+The NeoText application icon in `assets/icon.png` (and any `AppIcon.icns`
+bundle icon generated from it) is adapted from the official Neovim logo
+created by Jason Long for the Neovim project (https://neovim.io/).
+
+- Original work: Neovim logo by Jason Long / Neovim contributors
+- License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+  https://creativecommons.org/licenses/by/3.0/
+- Modifications: Placed on a dark macOS app-icon rounded square with an added
+  terminal prompt (`>_`) motif.
+
+The icon artwork (`assets/icon.png` and derived `AppIcon.icns`) is distributed
+under CC BY 3.0 and is explicitly excluded from the MIT License in `LICENSE`.
+
+Non-Affiliation
+---------------
+
+NeoText is an independent open-source project and is not affiliated with,
+endorsed by, or sponsored by the Neovim project or its maintainers. All
+third-party product names and trademarks (including Neovim and macOS terminal
+names) are the property of their respective owners.

@@ -1,0 +1,309 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (must start with 'v', e.g. v0.1.0). Leave empty to build and upload workflow artifacts without publishing a GitHub Release."
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease (used when publishing via workflow_dispatch)"
+        required: false
+        default: false
+        type: boolean
+      overwrite:
+        description: "Overwrite assets and notes on an existing GitHub Release for this tag (workflow_dispatch only)"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Universal macOS App
+    runs-on: macos-15
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      zip_name: ${{ steps.meta.outputs.zip_name }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
+      publish: ${{ steps.meta.outputs.publish }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      overwrite: ${{ steps.meta.outputs.overwrite }}
+      sha256: ${{ steps.checksum.outputs.sha256 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-tags: true
+
+      - name: Resolve release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            PUBLISH="true"
+            OVERWRITE="false"
+            if [[ "$VERSION" == *-* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+          else
+            if [[ -n "$INPUT_TAG" ]]; then
+              if [[ "$INPUT_TAG" != v* ]]; then
+                echo "Error: Release tag '$INPUT_TAG' must start with 'v' (e.g. v0.1.0)." >&2
+                exit 1
+              fi
+              TAG="$INPUT_TAG"
+              VERSION="${TAG#v}"
+              PUBLISH="true"
+              if [[ "$INPUT_OVERWRITE" == "true" ]]; then
+                OVERWRITE="true"
+              else
+                OVERWRITE="false"
+              fi
+              if [[ "$INPUT_PRERELEASE" == "true" || "$VERSION" == *-* ]]; then
+                PRERELEASE="true"
+              else
+                PRERELEASE="false"
+              fi
+
+              if EXISTING_TAG_COMMIT="$(git rev-parse -q --verify "refs/tags/${TAG}^{commit}" 2>/dev/null)"; then
+                if [[ "$EXISTING_TAG_COMMIT" != "${GITHUB_SHA}" ]]; then
+                  echo "Error: Tag '${TAG}' already points to commit '${EXISTING_TAG_COMMIT}', which differs from checked-out commit '${GITHUB_SHA}'." >&2
+                  echo "Dispatch this workflow from tag '${TAG}' (or matching commit) instead." >&2
+                  exit 1
+                fi
+              fi
+            else
+              VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"
+              TAG="v${VERSION}"
+              PUBLISH="false"
+              PRERELEASE="false"
+              OVERWRITE="false"
+            fi
+          fi
+
+          if [[ "$TAG" != "v${VERSION}" ]]; then
+            echo "Error: Tag '${TAG}' must be 'v' followed by the version." >&2
+            exit 1
+          fi
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ || "$VERSION" == *".."* ]]; then
+            echo "Error: Invalid semver release version derived from tag '${TAG}': '${VERSION}'" >&2
+            exit 1
+          fi
+
+          ZIP_NAME="NeoText-${VERSION}-universal.zip"
+          ARTIFACT_NAME="NeoText-${VERSION}-universal"
+
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "zip_name=${ZIP_NAME}"
+            echo "artifact_name=${ARTIFACT_NAME}"
+            echo "publish=${PUBLISH}"
+            echo "prerelease=${PRERELEASE}"
+            echo "overwrite=${OVERWRITE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure Rust targets (arm64 + x86_64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup --version
+          rustc --version
+          cargo --version
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Run test suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked
+
+      - name: Build universal NeoText.app and zip archive
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          ./bundle.sh \
+            --universal \
+            --version "$VERSION" \
+            --zip "dist/$ZIP_NAME"
+
+      - name: Verify universal binary, metadata, and signature
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          ARCHS="$(lipo -archs NeoText.app/Contents/MacOS/neotext)"
+          echo "Architectures: $ARCHS"
+          [[ "$ARCHS" == *"arm64"* ]] || { echo "Missing arm64 slice" >&2; exit 1; }
+          [[ "$ARCHS" == *"x86_64"* ]] || { echo "Missing x86_64 slice" >&2; exit 1; }
+          SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' NeoText.app/Contents/Info.plist)"
+          BUNDLE_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' NeoText.app/Contents/Info.plist)"
+          [[ "$SHORT_VER" == "$VERSION" ]] || { echo "CFBundleShortVersionString mismatch: $SHORT_VER != $VERSION" >&2; exit 1; }
+          [[ "$BUNDLE_VER" == "$VERSION" ]] || { echo "CFBundleVersion mismatch: $BUNDLE_VER != $VERSION" >&2; exit 1; }
+          codesign --verify --deep --strict --verbose=2 NeoText.app
+
+      - name: Generate SHA-256 checksum
+        id: checksum
+        shell: bash
+        env:
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          set -euo pipefail
+          cd dist
+          shasum -a 256 "$ZIP_NAME" > "${ZIP_NAME}.sha256"
+          cat "${ZIP_NAME}.sha256"
+          shasum -a 256 -c "${ZIP_NAME}.sha256"
+          SHA256="$(awk '{print $1}' "${ZIP_NAME}.sha256")"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: |
+            dist/${{ steps.meta.outputs.zip_name }}
+            dist/${{ steps.meta.outputs.zip_name }}.sha256
+          if-no-files-found: error
+
+      - name: Write build summary
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          SHA256: ${{ steps.checksum.outputs.sha256 }}
+          PUBLISH: ${{ steps.meta.outputs.publish }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## NeoText ${VERSION} (${TAG})"
+            echo ""
+            echo "- **Archive:** \`${ZIP_NAME}\`"
+            echo "- **SHA-256:** \`${SHA256}\`"
+            echo "- **Publish GitHub Release:** \`${PUBLISH}\`"
+            echo ""
+            echo "To update \`Casks/neotext.rb\`, set \`version \"${VERSION}\"\` and \`sha256 \"${SHA256}\"\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: dist
+
+      - name: Verify downloaded archive checksum
+        shell: bash
+        env:
+          ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c "${ZIP_NAME}.sha256"
+          ACTUAL_SHA256="$(awk '{print $1}' "${ZIP_NAME}.sha256")"
+          if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "Error: Downloaded artifact checksum mismatch: ${ACTUAL_SHA256} != ${EXPECTED_SHA256}" >&2
+            exit 1
+          fi
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+          OVERWRITE: ${{ needs.build.outputs.overwrite }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+
+          cat > "$NOTES_FILE" <<EOF
+          ### Installation
+
+          1. Download \`${ZIP_NAME}\` and unzip it, then move \`NeoText.app\` to \`/Applications/\`.
+          2. Because this build is ad-hoc signed (not Apple notarized), remove the macOS Gatekeeper quarantine attribute before launching:
+             \`\`\`bash
+             xattr -dr com.apple.quarantine /Applications/NeoText.app
+             \`\`\`
+          3. Terminal, iTerm2, and Warp launch via self-cleaning \`.command\` scripts, and Kitty, WezTerm, Alacritty, and cmux launch via CLI (no Automation permission required). If you select **Ghostty**, allow the one-time macOS Automation permission prompt.
+
+          ### Checksum (SHA-256)
+
+          \`\`\`
+          ${SHA256}  ${ZIP_NAME}
+          \`\`\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [[ "$OVERWRITE" != "true" ]]; then
+              echo "Error: GitHub Release '${TAG}' already exists. Refusing to overwrite published assets." >&2
+              echo "If you intentionally need to replace it, run workflow_dispatch from tag '${TAG}' with overwrite=true." >&2
+              exit 1
+            fi
+            gh release upload "$TAG" \
+              "dist/${ZIP_NAME}" \
+              "dist/${ZIP_NAME}.sha256" \
+              --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          else
+            ARGS=(
+              release create "$TAG"
+              "dist/${ZIP_NAME}"
+              "dist/${ZIP_NAME}.sha256"
+              --target "$TARGET_SHA"
+              --title "NeoText ${TAG}"
+              --notes-file "$NOTES_FILE"
+              --generate-notes
+            )
+            if [[ "$PRERELEASE" == "true" ]]; then
+              ARGS+=(--prerelease)
+            fi
+            gh "${ARGS[@]}"
+          fi

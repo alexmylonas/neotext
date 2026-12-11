@@ -1,0 +1,53 @@
+[package]
+name = "neotext"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Lightweight macOS helper app that opens files in Neovim inside your favourite terminal"
+license = "MIT"
+repository = "https://github.com/alexmylonas/neotext"
+homepage = "https://github.com/alexmylonas/neotext"
+readme = "README.md"
+keywords = ["neovim", "nvim", "macos", "terminal", "launcher"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSApplication",
+    "NSButton",
+    "NSButtonCell",
+    "NSCell",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSGraphics",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPopUpButton",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSText",
+    "NSTextField",
+    "NSView",
+    "NSWindow",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSArray",
+    "NSBundle",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSString",
+    "NSURL",
+    "NSUserDefaults",
+] }

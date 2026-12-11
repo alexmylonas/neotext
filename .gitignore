@@ -1,0 +1,8 @@
+/target
+/NeoText.app
+/dist
+/NeoText-*.zip
+/NeoText-*.zip.sha256
+assets/AppIcon.icns
+*.local.sh
+.DS_Store
