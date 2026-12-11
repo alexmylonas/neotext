@@ -12,14 +12,13 @@
 #   1. Push a version tag (e.g. `git tag v0.1.0 && git push origin v0.1.0`)
 #      so `.github/workflows/release.yml` builds and attaches
 #      `NeoText-<version>-universal.zip` and its `.sha256` file.
-#   2. Update `version` and replace `REPLACE_WITH_RELEASE_ZIP_SHA256` with the
-#      64-character SHA-256 hex digest from `NeoText-<version>-universal.zip.sha256`.
+#   2. Update `version` and `sha256` with the 64-character SHA-256 hex digest
+#      from `NeoText-<version>-universal.zip.sha256`.
 #   3. Commit and push the updated `Casks/neotext.rb`.
 
 cask "neotext" do
   version "0.1.0"
-  # TODO(v0.1.0): Replace with the SHA-256 from NeoText-#{version}-universal.zip.sha256
-  sha256 "REPLACE_WITH_RELEASE_ZIP_SHA256"
+  sha256 "f34b9fd17420af058b687ef1f74f441cf1fd1f3d64677d07769d9bfd9fb10209"
 
   url "https://github.com/alexmylonas/neotext/releases/download/v#{version}/NeoText-#{version}-universal.zip"
   name "NeoText"
